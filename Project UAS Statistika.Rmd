@@ -1,0 +1,466 @@
+---
+title: "Analisis Kepuasan Pengguna Aplikasi Grab di Lingkungan Fakultas Teknik"
+subtitle: "Project Based Learning"
+author: "Kelompok 9 
+1. Reza Dama Pratama 3337260100
+2. Muhammad Hanif Al Kayyisa 3337260074
+3. Muhammad Faiz Azhar 3337260111
+4. Zaidan Zuldika Indralova 3337260086
+5. Nawal Fadhilah Ramadhan 3337260064"
+date: "`r format(Sys.Date(), '%d-%m-%Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+    theme: flatly
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.align = "center", fig.width = 6.5, fig.height = 4.5, dpi = 150)
+```
+
+```{r paket}
+library(ggplot2)
+library(lmtest)   
+library(car)      
+library(knitr)    
+
+fmt   <- function(x, d = 2) unname(formatC(x, format = "f", digits = d, decimal.mark = ","))
+p_txt <- function(p) unname(ifelse(p < 0.001, "< 0,001", fmt(p, 3)))   # untuk tabel
+pk    <- function(p) unname(ifelse(p < 0.001, "< 0,001", paste0("= ", fmt(p, 3))))  # untuk kalimat
+
+biru <- "#0B2A6B"; merah <- "#7B2D3B"; emas <- "#FFC20E"; abu <- "#9CA3AF"
+dir.create("gambar", showWarnings = FALSE)
+```
+
+# Pendahuluan
+
+**Latar belakang.** Layanan ojek online dipakai mahasiswa untuk bepergian, memesan makanan, dan mengirim barang. Bagi penyedia layanan seperti Grab, kepuasan pengguna menentukan apakah layanan terus dipakai dan direkomendasikan. Kepuasan itu dibentuk oleh hal-hal yang berbeda sifatnya: kualitas aplikasi, biaya dan promo, serta layanan mitra pengemudi. Belum jelas faktor mana yang paling berperan di kalangan mahasiswa Fakultas Teknik.
+
+**Rumusan masalah.**
+
+1. Apakah kualitas aplikasi, biaya dan promo, serta layanan mitra pengemudi berpengaruh secara simultan terhadap kepuasan pengguna Grab?
+2. Variabel mana yang berpengaruh secara parsial, dan mana yang paling dominan?
+3. Seberapa baik model memprediksi kepuasan pada data yang tidak dipakai untuk membangun model?
+
+**Tujuan.** (1) Menguji pengaruh simultan ketiga variabel bebas terhadap kepuasan; (2) menguji pengaruh parsial tiap variabel bebas dan menilai yang dominan; (3) menilai kemampuan prediksi model dengan RMSE pada data uji.
+
+**Manfaat.** Bagi penyedia layanan, sebagai petunjuk aspek yang perlu diprioritaskan untuk segmen mahasiswa. Bagi mahasiswa dan peneliti berikutnya, sebagai contoh analisis kuesioner yang dapat diulang.
+
+# Metodologi
+
+## Data
+
+```{r impor-data}
+berkas <- "Analisis Kepuasan Pengguna Aplikasi Grab di Lingkungan Fakultas Teknik.csv"
+mentah <- read.csv(berkas, check.names = FALSE, stringsAsFactors = FALSE,
+                   na.strings = c("", "NA"), fileEncoding = "UTF-8-BOM")
+
+# Nama kolom diganti menurut urutan kolom (nama asli sangat panjang)
+nama_kolom <- c("waktu", "pakai", "angkatan", "jurusan", "layanan",
+                "x1_1", "x1_2", "x1_3",
+                "x2_1", "x2_2", "x2_3",
+                "x3_1", "x3_2", "x3_3",
+                "y_1", "y_2")
+stopifnot(ncol(mentah) == length(nama_kolom))
+names(mentah) <- nama_kolom
+
+# Butir tiap konstruk dan label pernyataannya
+konstruk <- list(
+  X1 = c("x1_1", "x1_2", "x1_3"),   # Kualitas Aplikasi
+  X2 = c("x2_1", "x2_2", "x2_3"),   # Biaya dan Promo
+  X3 = c("x3_1", "x3_2", "x3_3"),   # Layanan Mitra Pengemudi
+  Y  = c("y_1", "y_2")              # Kepuasan Pengguna
+)
+semua_butir <- unlist(konstruk, use.names = FALSE)
+
+label_butir <- c(
+  x1_1 = "Aplikasi berjalan lancar dan cepat",
+  x1_2 = "Titik jemput dan antar (GPS) akurat",
+  x1_3 = "Tampilan aplikasi mudah dipahami",
+  x2_1 = "Tarif terjangkau bagi mahasiswa",
+  x2_2 = "Rincian biaya transparan",
+  x2_3 = "Promo/diskon membantu berhemat",
+  x3_1 = "Cepat mendapat mitra pengemudi di sekitar kampus",
+  x3_2 = "Pengemudi menjemput sesuai estimasi waktu",
+  x3_3 = "Pengemudi sopan dan mengutamakan keselamatan",
+  y_1  = "Secara keseluruhan puas menggunakan Grab",
+  y_2  = "Akan merekomendasikan Grab ke teman kuliah"
+)
+nama_var <- c(X1 = "Kualitas Aplikasi (X1)", X2 = "Biaya dan Promo (X2)",
+              X3 = "Layanan Mitra Pengemudi (X3)", Y = "Kepuasan Pengguna (Y)")
+
+# Saring: hanya pengguna Grab dalam 1 bulan terakhir yang mengisi butir
+dat <- mentah[mentah$pakai == "Iya", ]
+rownames(dat) <- NULL
+dat[semua_butir] <- lapply(dat[semua_butir], as.integer)
+stopifnot(!anyNA(dat[semua_butir]))
+n <- nrow(dat)
+
+# Skor konstruk = rata-rata butir (skala tetap 1-5)
+for (k in names(konstruk)) dat[[k]] <- rowMeans(dat[konstruk[[k]]])
+```
+
+Data primer dikumpulkan lewat kuesioner online pada 25–30 November 2026. Terkumpul **`r nrow(mentah)`** respons; **`r n`** responden memakai Grab dalam satu bulan terakhir dan dianalisis (sisanya disaring keluar karena tidak mengisi butir penilaian). Teknik pengambilan sampel bersifat non-probabilitas (sukarela), sehingga hasil berlaku untuk responden, bukan untuk seluruh mahasiswa Fakultas Teknik.
+
+## Variabel
+
+| Variabel | Peran | Butir | Satuan |
+|---|---|---|---|
+| Kualitas Aplikasi (X1) | Independen | 3 | skor rata-rata 1–5 |
+| Biaya dan Promo (X2) | Independen | 3 | skor rata-rata 1–5 |
+| Layanan Mitra Pengemudi (X3) | Independen | 3 | skor rata-rata 1–5 |
+| Kepuasan Pengguna (Y) | Dependen | 2 | skor rata-rata 1–5 |
+
+Seluruh butir memakai skala Likert 1–5 (1 = sangat tidak setuju, 5 = sangat setuju; sesuaikan bila label di kuesioner berbeda).
+
+## Model dan uji
+
+Model regresi linear berganda $Y = \beta_0 + \beta_1 X_1 + \beta_2 X_2 + \beta_3 X_3 + \varepsilon$ diestimasi dengan metode kuadrat terkecil. Model dipilih karena ada satu variabel dependen yang diukur sebagai skor rata-rata dan tiga variabel independen. Hipotesis tiap koefisien: $H_0: \beta_j = 0$ lawan $H_1: \beta_j \neq 0$, taraf signifikansi $\alpha = 0{,}05$.
+
+- **Kualitas instrumen:** validitas dengan korelasi butir–total terkoreksi (Pearson) terhadap *r* tabel; reliabilitas dengan alfa Cronbach.
+- **Model:** uji F (simultan), uji t (parsial), *R*² dan *R*² adj.
+- **Asumsi:** RESET (spesifikasi), Shapiro-Wilk (normalitas residual), Breusch-Pagan (homoskedastisitas), Breusch-Godfrey orde 1 (autokorelasi), dan VIF (multikolinearitas).
+- **Evaluasi:** data uji berupa setiap observasi ke-5 (pembagian deterministik agar dapat diulang), diukur dengan RMSE dan MAE, ditambah validasi silang *leave-one-out* (LOOCV) karena data uji kecil.
+- **Perangkat:** `r R.version.string`; paket lmtest `r as.character(packageVersion("lmtest"))`, car `r as.character(packageVersion("car"))`, ggplot2 `r as.character(packageVersion("ggplot2"))`.
+
+# Hasil dan Pembahasan
+
+## Statistik deskriptif
+
+```{r deskriptif}
+tab_frek <- function(x) {
+  t <- sort(table(x), decreasing = TRUE)
+  data.frame(Kategori = names(t), Frekuensi = as.integer(t),
+             Persen = fmt(100 * as.integer(t) / sum(t), 1), row.names = NULL)
+}
+kable(tab_frek(dat$jurusan), col.names = c("Jurusan", "Frekuensi", "%"),
+      caption = "Tabel 1. Profil responden menurut jurusan (n = 52)", align = "lrr")
+kable(tab_frek(dat$layanan), col.names = c("Layanan yang sering dipakai", "Frekuensi", "%"),
+      caption = "Tabel 2. Layanan Grab yang sering dipakai", align = "lrr")
+kable(tab_frek(dat$angkatan), col.names = c("Angkatan", "Frekuensi", "%"),
+      caption = "Tabel 3. Angkatan responden", align = "lrr")
+
+jur_top <- names(sort(table(dat$jurusan), decreasing = TRUE))[1]
+jur_pct <- 100 * max(table(dat$jurusan)) / n
+lay_top <- names(sort(table(dat$layanan), decreasing = TRUE))[1]
+lay_pct <- 100 * max(table(dat$layanan)) / n
+```
+
+Responden didominasi jurusan **`r jur_top`** (`r fmt(jur_pct, 1)`%) dan layanan **`r lay_top`** (`r fmt(lay_pct, 1)`%).
+
+```{r deskriptif-butir}
+# Kategori skor rata-rata: lima interval sama lebar (1,00-1,80 dst.)
+kat <- function(x) as.character(cut(x, breaks = c(1, 1.8, 2.6, 3.4, 4.2, 5),
+                                     labels = c("Sangat rendah", "Rendah", "Cukup", "Tinggi", "Sangat tinggi"),
+                                     include.lowest = TRUE))
+
+desk_butir <- data.frame(
+  Butir = semua_butir,
+  Pernyataan = unname(label_butir[semua_butir]),
+  Rata2 = fmt(sapply(dat[semua_butir], mean), 2),
+  SB = fmt(sapply(dat[semua_butir], sd), 2),
+  Setuju = fmt(sapply(dat[semua_butir], function(v) 100 * mean(v >= 4)), 1),
+  row.names = NULL
+)
+kable(desk_butir, col.names = c("Butir", "Pernyataan", "Rata-rata", "SB", "Setuju (skor 4-5, %)"),
+      caption = "Tabel 4. Statistik deskriptif per butir (n = 52)", align = "llrrr")
+
+vars <- c("X1", "X2", "X3", "Y")
+desk_var <- data.frame(
+  Variabel = unname(nama_var[vars]),
+  Rata2 = fmt(sapply(dat[vars], mean), 2),
+  SB = fmt(sapply(dat[vars], sd), 2),
+  Min = fmt(sapply(dat[vars], min), 2),
+  Maks = fmt(sapply(dat[vars], max), 2),
+  Kategori = kat(sapply(dat[vars], mean)),
+  row.names = NULL
+)
+kable(desk_var, col.names = c("Variabel", "Rata-rata", "SB", "Min", "Maks", "Kategori"),
+      caption = "Tabel 5. Statistik deskriptif skor konstruk", align = "lrrrrl")
+
+kor <- cor(dat[vars])
+kable(round(kor, 2), caption = "Tabel 6. Matriks korelasi Pearson antar-skor konstruk")
+
+# Gambar 1: rata-rata skor per butir
+dfp <- data.frame(
+  Butir = factor(semua_butir, levels = rev(semua_butir)),
+  Rata2 = sapply(dat[semua_butir], mean),
+  Kelompok = rep(names(konstruk), times = lengths(konstruk)),
+  row.names = NULL
+)
+g1 <- ggplot(dfp, aes(x = Butir, y = Rata2, fill = Kelompok)) +
+  geom_col(width = 0.7) +
+  geom_text(aes(label = fmt(Rata2, 2)), hjust = -0.2, size = 3) +
+  coord_flip() +
+  scale_y_continuous(limits = c(0, 5.2), breaks = 0:5) +
+  scale_fill_manual(values = c(X1 = biru, X2 = merah, X3 = emas, Y = abu)) +
+  labs(x = "Butir", y = "Rata-rata skor (1-5)", fill = "Konstruk") +
+  theme_classic(base_size = 11)
+ggsave("gambar/rata2_butir.png", g1, width = 6.5, height = 5, dpi = 300)
+print(g1)
+
+butir_terendah <- unname(label_butir[names(which.min(sapply(dat[semua_butir[1:9]], mean)))])
+```
+
+*Gambar 1* menunjukkan seluruh butir berskor rata-rata di atas 3,5. Rata-rata kepuasan (Y) sebesar `r fmt(mean(dat$Y), 2)` (kategori `r kat(mean(dat$Y))`), sedangkan X1, X2, dan X3 masing-masing `r fmt(mean(dat$X1), 2)`, `r fmt(mean(dat$X2), 2)`, dan `r fmt(mean(dat$X3), 2)` (kategori `r kat(mean(dat$X1))`). Butir bebas dengan skor terendah adalah "`r butir_terendah`". *Tabel 6* memperlihatkan Y paling erat berkorelasi dengan X3 (*r* = `r fmt(kor["X3", "Y"], 2)`) dan X2 (*r* = `r fmt(kor["X2", "Y"], 2)`).
+
+## Validitas dan reliabilitas
+
+```{r validitas-reliabilitas}
+# r tabel dua sisi pada alfa 0,05 dengan db = n - 2
+r_tabel <- function(n, alpha = 0.05) {
+  tk <- qt(1 - alpha / 2, n - 2)
+  tk / sqrt(n - 2 + tk^2)
+}
+rt <- r_tabel(n)
+
+# Validitas: korelasi butir dengan jumlah butir lain dalam konstruk yang sama
+uji_valid <- do.call(rbind, lapply(names(konstruk), function(k) {
+  kol <- konstruk[[k]]
+  do.call(rbind, lapply(kol, function(b) {
+    sisa <- rowSums(dat[setdiff(kol, b)])
+    ct <- cor.test(dat[[b]], sisa)
+    data.frame(Konstruk = k, Butir = b, r_hitung = unname(ct$estimate),
+               p = ct$p.value, row.names = NULL)
+  }))
+}))
+uji_valid$Keputusan <- ifelse(uji_valid$r_hitung > rt, "Valid", "Tidak valid")
+
+kable(data.frame(Konstruk = uji_valid$Konstruk, Butir = uji_valid$Butir,
+                 r = fmt(uji_valid$r_hitung, 3), p = p_txt(uji_valid$p),
+                 Keputusan = uji_valid$Keputusan, row.names = NULL),
+      col.names = c("Konstruk", "Butir", "r hitung", "p", "Keputusan"),
+      caption = paste0("Tabel 7. Uji validitas (r tabel = ", fmt(rt, 3), "; db = ", n - 2, ")"),
+      align = "llrrl")
+
+# Reliabilitas: alfa Cronbach
+alfa <- function(x) {
+  k <- ncol(x)
+  (k / (k - 1)) * (1 - sum(apply(x, 2, var)) / var(rowSums(x)))
+}
+alfa_k <- sapply(konstruk, function(k) alfa(dat[k]))
+alfa_semua <- alfa(dat[semua_butir])
+alfa_nilai <- c(unname(alfa_k), alfa_semua)
+kat_alfa <- as.character(cut(alfa_nilai, breaks = c(-Inf, 0.6, 0.7, Inf),
+                             labels = c("Rendah", "Dapat diterima", "Baik"), right = FALSE))
+kable(data.frame(Konstruk = c(names(konstruk), "Seluruh butir"),
+                 Butir = c(unname(lengths(konstruk)), length(semua_butir)),
+                 Alfa = fmt(alfa_nilai, 3), Kategori = kat_alfa, row.names = NULL),
+      col.names = c("Konstruk", "Jumlah butir", "Alfa Cronbach", "Kategori"),
+      caption = "Tabel 8. Uji reliabilitas", align = "lrrl")
+
+tdk_valid <- uji_valid$Butir[uji_valid$Keputusan == "Tidak valid"]
+```
+
+Dari 11 butir, **`r sum(uji_valid$Keputusan == "Valid")`** valid. Butir yang tidak valid: `r ifelse(length(tdk_valid) == 0, "tidak ada", paste(tdk_valid, collapse = ", "))`. Alfa Cronbach untuk X1 = `r fmt(alfa_k["X1"], 3)`, X2 = `r fmt(alfa_k["X2"], 3)`, X3 = `r fmt(alfa_k["X3"], 3)`, dan Y = `r fmt(alfa_k["Y"], 3)`; seluruh butir = `r fmt(alfa_semua, 3)`. Konstruk X3 reliabilitasnya rendah dan Y (dua butir) hanya dapat diterima, sehingga koefisien yang melibatkan keduanya perlu dibaca hati-hati. Butir x3_2 tetap dipertahankan agar konstruk tidak berubah makna; dampaknya diperiksa pada analisis sensitivitas (Bagian 3.6).
+
+## Kualitas data
+
+```{r kualitas-data}
+# Pencilan univariat dengan aturan pagar Tukey (boxplot)
+pencilan <- lapply(dat[vars], function(v) which(v %in% boxplot.stats(v)$out))
+kable(data.frame(Variabel = vars,
+                 Jumlah = unname(sapply(pencilan, length)),
+                 Baris = unname(sapply(pencilan, function(i) if (length(i) == 0) "-" else paste(i, collapse = ", "))),
+                 row.names = NULL),
+      caption = "Tabel 9. Pencilan univariat (aturan Tukey)", align = "lrl")
+
+# Bias respons: jawaban seragam pada seluruh butir (straight-lining)
+sama_semua <- apply(dat[semua_butir], 1, function(v) length(unique(v)) == 1)
+baris_sama <- which(sama_semua)
+```
+
+- **Pencilan:** pengamatan di luar pagar Tukey ditandai pada Tabel 9. Nilai-nilai itu tetap berada dalam rentang skala 1–5, sehingga bukan kesalahan input dan tidak dihapus.
+- **Jawaban seragam:** `r length(baris_sama)` responden (baris `r paste(baris_sama, collapse = ", ")`) memberi skor sama pada seluruh butir. Mereka dipertahankan, lalu dampaknya diuji pada Bagian 3.6.
+- **Bias pemilihan:** `r fmt(100 * mean(dat$jurusan == "Informatika"), 1)`% responden berasal dari Informatika, sehingga sampel tidak mewakili seluruh jurusan.
+- **Efek langit-langit:** `r fmt(100 * mean(dat$Y >= 4), 1)`% responden memberi skor kepuasan 4 atau lebih. Variasi Y yang sempit di sisi atas membatasi kekuatan model.
+
+## Model regresi linear berganda
+
+```{r model}
+model <- lm(Y ~ X1 + X2 + X3, data = dat)
+ringkas <- summary(model)
+kf <- ringkas$coefficients
+ci <- confint(model)
+fst <- ringkas$fstatistic
+F_val <- unname(fst[1]); df1 <- unname(fst[2]); df2 <- unname(fst[3])
+p_F <- pf(F_val, df1, df2, lower.tail = FALSE)
+r2 <- ringkas$r.squared; r2adj <- ringkas$adj.r.squared
+
+# Koefisien terstandar (Beta) untuk membandingkan besar pengaruh antarvariabel
+beta_std <- coef(model)[c("X1", "X2", "X3")] * sapply(dat[c("X1", "X2", "X3")], sd) / sd(dat$Y)
+
+tabel_koef <- data.frame(
+  Variabel = c("Konstanta", nama_var[c("X1", "X2", "X3")]),
+  B = fmt(kf[, "Estimate"], 3),
+  SE = fmt(kf[, "Std. Error"], 3),
+  t = fmt(kf[, "t value"], 2),
+  p = p_txt(kf[, "Pr(>|t|)"]),
+  CI = paste0("[", fmt(ci[, 1], 3), "; ", fmt(ci[, 2], 3), "]"),
+  Beta = c("-", fmt(beta_std, 3)),
+  row.names = NULL
+)
+kable(tabel_koef, col.names = c("Variabel", "B", "SE", "t", "p", "CI 95%", "Beta"),
+      caption = paste0("Tabel 10. Hasil regresi linear berganda terhadap kepuasan pengguna (n = ", n, ")"),
+      align = "lrrrrrr")
+
+b_of <- function(v) fmt(kf[v, "Estimate"], 3)
+p_of <- function(v) pk(kf[v, "Pr(>|t|)"])
+
+# Gambar 2: koefisien terstandar
+dfb <- data.frame(Variabel = unname(nama_var[c("X1", "X2", "X3")]),
+                  Beta = unname(beta_std),
+                  Signif = unname(kf[c("X1", "X2", "X3"), "Pr(>|t|)"]) < 0.05,
+                  row.names = NULL)
+g2 <- ggplot(dfb, aes(x = Beta, y = reorder(Variabel, Beta), fill = Signif)) +
+  geom_col(width = 0.6) +
+  geom_text(aes(label = fmt(Beta, 3)), hjust = -0.2, size = 3.5) +
+  scale_fill_manual(values = c("TRUE" = biru, "FALSE" = abu),
+                    labels = c("TRUE" = "Signifikan (p < 0,05)", "FALSE" = "Tidak signifikan"),
+                    name = NULL) +
+  scale_x_continuous(limits = c(0, 0.6)) +
+  labs(x = "Koefisien terstandar (Beta)", y = NULL) +
+  theme_classic(base_size = 11) + theme(legend.position = "bottom")
+ggsave("gambar/beta_terstandar.png", g2, width = 6.5, height = 3.5, dpi = 300)
+print(g2)
+```
+
+Model signifikan secara simultan, *F*(`r df1`, `r df2`) = `r fmt(F_val, 2)`; *p* `r pk(p_F)`; *R*² = `r fmt(r2, 3)`; *R*² adj. = `r fmt(r2adj, 3)`. Artinya ketiga variabel bersama-sama menjelaskan sekitar `r fmt(100 * r2, 1)`% variasi kepuasan.
+
+Persamaan estimasi: $\hat{Y}$ = `r b_of("(Intercept)")` + `r b_of("X1")` X1 + `r b_of("X2")` X2 + `r b_of("X3")` X3.
+
+Secara parsial (*Tabel 10*), Biaya dan Promo (X2: *B* = `r b_of("X2")`; *p* `r p_of("X2")`) dan Layanan Mitra Pengemudi (X3: *B* = `r b_of("X3")`; *p* `r p_of("X3")`) berpengaruh positif signifikan terhadap kepuasan, sedangkan Kualitas Aplikasi (X1: *B* = `r b_of("X1")`; *p* `r p_of("X1")`) tidak signifikan. Dengan variabel lain tetap, kenaikan 1 poin skor X3 diikuti kenaikan rata-rata `r b_of("X3")` poin skor kepuasan. Menurut koefisien terstandar (*Gambar 2*), X3 paling dominan (β = `r fmt(beta_std["X3"], 3)`), disusul X2 (β = `r fmt(beta_std["X2"], 3)`). Korelasi X1 dengan Y (*r* = `r fmt(kor["X1", "Y"], 2)`) hilang setelah X2 dan X3 dikendalikan, karena X1 berkorelasi dengan keduanya (*r* = `r fmt(kor["X1", "X2"], 2)` dan `r fmt(kor["X1", "X3"], 2)`).
+
+## Uji asumsi
+
+```{r asumsi}
+uji_reset <- resettest(model, power = 2:3, type = "fitted")
+uji_sw    <- shapiro.test(residuals(model))
+uji_bp    <- bptest(model)                 # versi studentized (Koenker), bawaan lmtest
+uji_bg    <- bgtest(model, order = 1)      # urutan data = urutan pengisian kuesioner
+nilai_vif <- vif(model)
+
+p_asumsi <- unname(c(uji_reset$p.value, uji_sw$p.value, uji_bp$p.value, uji_bg$p.value))
+tabel_asumsi <- data.frame(
+  Asumsi = c("Spesifikasi model linear", "Normalitas residual", "Homoskedastisitas", "Non-autokorelasi"),
+  Uji = c("RESET (kuadrat dan kubik nilai prediksi)", "Shapiro-Wilk", "Breusch-Pagan", "Breusch-Godfrey (orde 1)"),
+  Statistik = c(paste0("F = ", fmt(unname(uji_reset$statistic), 2)),
+                paste0("W = ", fmt(unname(uji_sw$statistic), 3)),
+                paste0("BP = ", fmt(unname(uji_bp$statistic), 2)),
+                paste0("LM = ", fmt(unname(uji_bg$statistic), 2))),
+  p = p_txt(p_asumsi),
+  Kesimpulan = ifelse(p_asumsi > 0.05, "Terpenuhi", "Tidak terpenuhi"),
+  row.names = NULL
+)
+kable(tabel_asumsi, col.names = c("Asumsi", "Uji", "Statistik", "p", "Kesimpulan"),
+      caption = "Tabel 11. Hasil uji asumsi klasik", align = "llrrl")
+
+kable(data.frame(Variabel = unname(nama_var[c("X1", "X2", "X3")]),
+                 VIF = fmt(unname(nilai_vif), 2), row.names = NULL),
+      caption = "Tabel 12. Multikolinearitas (VIF)", align = "lr")
+
+# Pengaruh pengamatan: residual terstandar dan jarak Cook
+dat$rstd <- rstandard(model)
+dat$cook <- cooks.distance(model)
+batas_cook <- 4 / n
+idx_pengaruh <- which(abs(dat$rstd) > 3 | dat$cook > batas_cook)
+kable(data.frame(Baris = idx_pengaruh, Y = fmt(dat$Y[idx_pengaruh], 2),
+                 Residual_terstandar = fmt(dat$rstd[idx_pengaruh], 2),
+                 Jarak_Cook = fmt(dat$cook[idx_pengaruh], 3), row.names = NULL),
+      col.names = c("Baris", "Y", "Residual terstandar", "Jarak Cook"),
+      caption = paste0("Tabel 13. Pengamatan berpengaruh (|residual terstandar| > 3 atau jarak Cook > 4/n = ",
+                       fmt(batas_cook, 3), ")"),
+      align = "rrrr")
+
+par(mfrow = c(1, 2))
+plot(model, which = 1, col = biru, pch = 19)
+plot(model, which = 2, col = biru, pch = 19)
+par(mfrow = c(1, 1))
+```
+
+Residual berdistribusi normal (Shapiro-Wilk *W* = `r fmt(unname(uji_sw$statistic), 3)`; *p* `r pk(uji_sw$p.value)`), ragam residual homogen (Breusch-Pagan *p* `r pk(uji_bp$p.value)`), tidak ada autokorelasi (Breusch-Godfrey *p* `r pk(uji_bg$p.value)`), dan tidak ada multikolinearitas serius (VIF maksimum `r fmt(max(nilai_vif), 2)`, di bawah 5). Jarak Cook terbesar `r fmt(max(dat$cook), 3)` (di bawah 1) dan tidak ada residual terstandar yang melebihi 3, sehingga tidak ada pengamatan yang mendominasi model.
+
+**Satu asumsi tidak terpenuhi.** Uji RESET menolak $H_0$ (*F* = `r fmt(unname(uji_reset$statistic), 2)`; *p* `r pk(uji_reset$p.value)`), artinya bentuk linear belum sepenuhnya tepat. Salah satu kemungkinan penyebabnya adalah skor kepuasan yang menumpuk di dekat batas atas skala 5, tetapi penyebab pastinya tidak diuji di sini. Konsekuensinya, koefisien dibaca sebagai pendekatan arah dan urutan pengaruh, bukan sebagai angka yang presisi.
+
+## Analisis sensitivitas
+
+```{r sensitivitas}
+# (a) tanpa responden berjawaban seragam; (b) X3 tanpa butir x3_2 yang tidak valid
+dat$X3_alt <- rowMeans(dat[c("x3_1", "x3_3")])
+model_a <- lm(Y ~ X1 + X2 + X3, data = dat[!sama_semua, ])
+model_b <- lm(Y ~ X1 + X2 + X3_alt, data = dat)
+
+ambil <- function(m, nama) {
+  s <- summary(m)
+  k <- s$coefficients[-1, , drop = FALSE]
+  data.frame(Spesifikasi = nama, Prediktor = c("X1", "X2", "X3"),
+             B = fmt(k[, 1], 3), p = p_txt(k[, 4]), R2 = fmt(s$r.squared, 3),
+             row.names = NULL)
+}
+sens <- rbind(ambil(model, paste0("Model utama (n = ", n, ")")),
+              ambil(model_a, paste0("Tanpa jawaban seragam (n = ", nrow(model_a$model), ")")),
+              ambil(model_b, paste0("X3 tanpa butir x3_2 (n = ", n, ")")))
+kable(sens, col.names = c("Spesifikasi", "Prediktor", "B", "p", "R2"),
+      caption = "Tabel 14. Perbandingan hasil pada tiga spesifikasi", align = "llrrr")
+```
+
+Pada kedua spesifikasi alternatif, X2 dan X3 tetap signifikan dan X1 tetap tidak signifikan (*Tabel 14*), sehingga kesimpulan tidak bergantung pada jawaban seragam maupun pada butir x3_2.
+
+## Evaluasi prediksi
+
+```{r evaluasi}
+rmse <- function(a, p) sqrt(mean((a - p)^2))
+mae  <- function(a, p) mean(abs(a - p))
+
+idx_uji <- seq(5, n, by = 5)               # setiap observasi ke-5 menjadi data uji
+latih <- dat[-idx_uji, ]
+uji   <- dat[idx_uji, ]
+model_latih <- lm(Y ~ X1 + X2 + X3, data = latih)
+pred <- predict(model_latih, newdata = uji)
+
+rmse_uji   <- rmse(uji$Y, pred)
+mae_uji    <- mae(uji$Y, pred)
+rmse_dasar <- rmse(uji$Y, mean(latih$Y))    # pembanding: selalu menebak rata-rata data latih
+r2_uji     <- 1 - sum((uji$Y - pred)^2) / sum((uji$Y - mean(uji$Y))^2)
+
+# LOOCV tanpa memasang ulang model (rumus residual / (1 - hat))
+loo      <- residuals(model) / (1 - hatvalues(model))
+rmse_loo <- sqrt(mean(loo^2))
+
+kable(data.frame(
+  Ukuran = c(paste0("RMSE data uji (n = ", nrow(uji), ")"),
+             "MAE data uji",
+             "RMSE pembanding (menebak rata-rata data latih)",
+             "R2 data uji",
+             paste0("RMSE LOOCV (n = ", n, ")"),
+             "Simpangan baku Y"),
+  Nilai = c(fmt(rmse_uji, 3), fmt(mae_uji, 3), fmt(rmse_dasar, 3),
+            fmt(r2_uji, 3), fmt(rmse_loo, 3), fmt(sd(dat$Y), 3)),
+  row.names = NULL),
+  caption = paste0("Tabel 15. Evaluasi prediksi (latih = ", nrow(latih), ", uji = ", nrow(uji), ")"),
+  align = "lr")
+
+# Gambar 3: nilai aktual vs prediksi (model utama)
+dat$prediksi <- fitted(model)
+g3 <- ggplot(dat, aes(x = prediksi, y = Y)) +
+  geom_abline(intercept = 0, slope = 1, colour = merah, linewidth = 1) +
+  geom_point(colour = biru, size = 2.3, alpha = 0.7) +
+  coord_equal(xlim = c(1, 5), ylim = c(1, 5)) +
+  labs(x = "Prediksi model (skor 1-5)", y = "Aktual (skor 1-5)") +
+  theme_classic(base_size = 11)
+ggsave("gambar/aktual_vs_prediksi.png", g3, width = 5, height = 5, dpi = 300)
+print(g3)
+```
+
+Pada `r nrow(uji)` data uji, RMSE = `r fmt(rmse_uji, 3)` pada skala 1–5, lebih rendah daripada pembanding yang hanya menebak rata-rata (`r fmt(rmse_dasar, 3)`). *R*² pada data uji (`r fmt(r2_uji, 3)`) jauh di bawah *R*² model (`r fmt(r2, 3)`), tetapi angka ini dihitung dari hanya `r nrow(uji)` pengamatan sehingga tidak stabil. LOOCV pada seluruh `r n` responden memberi RMSE `r fmt(rmse_loo, 3)`, lebih rendah daripada simpangan baku Y (`r fmt(sd(dat$Y), 3)`). Kesimpulannya, model memprediksi lebih baik daripada menebak rata-rata, tetapi keunggulannya moderat.
+
+# Kesimpulan
+
+1. **Temuan.** Model signifikan secara simultan (*F*(`r df1`, `r df2`) = `r fmt(F_val, 2)`; *p* `r pk(p_F)`; *R*² = `r fmt(r2, 3)`). Layanan Mitra Pengemudi (*B* = `r b_of("X3")`) dan Biaya dan Promo (*B* = `r b_of("X2")`) berpengaruh positif signifikan; Kualitas Aplikasi tidak (*p* `r p_of("X1")`).
+2. **Makna.** Kepuasan mahasiswa lebih ditentukan oleh pengalaman bersama mitra pengemudi serta biaya dan promo daripada oleh aplikasinya sendiri.
+3. **Implikasi.** Karena X3 memiliki Beta terbesar (`r fmt(beta_std["X3"], 3)`) dan butir "`r butir_terendah`" berskor terendah di antara butir bebas, perbaikan di dua area itu paling berpeluang menaikkan kepuasan.
+4. **Rekomendasi.** Penyedia layanan memprioritaskan ketersediaan dan ketepatan jemput mitra di sekitar kampus serta kebijakan tarif dan promo untuk mahasiswa, sambil mempertahankan kualitas aplikasi.
+5. **Batas.** Hasil menunjukkan asosiasi, bukan sebab-akibat. Sampel sukarela dan didominasi satu jurusan, skor kepuasan menumpuk di sisi atas, reliabilitas X3 rendah dan satu butirnya tidak valid, uji RESET tidak terpenuhi, dan data uji hanya `r nrow(uji)` pengamatan. Penelitian lanjutan sebaiknya memakai sampel acak yang lebih berimbang antarjurusan, butir yang lebih banyak per konstruk, dan model untuk data ordinal.
